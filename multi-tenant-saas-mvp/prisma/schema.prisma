@@ -1,0 +1,113 @@
+generator client {
+  provider   = "prisma-client-js"
+  // 不依赖原生查询引擎，经 pg 驱动适配器访问数据库
+  engineType = "client"
+}
+
+// 迁移/种子/平台管理用 owner 连接；业务请求在运行时覆盖为受 RLS 约束的 DATABASE_URL
+datasource db {
+  provider = "postgresql"
+  url      = env("ADMIN_DATABASE_URL")
+}
+
+enum TenantStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum Role {
+  ADMIN
+  MEMBER
+}
+
+model Plan {
+  code            String         @id
+  name            String
+  maxUsers        Int            @map("max_users")
+  maxProjects     Int            @map("max_projects")
+  rateLimitPerMin Int            @map("rate_limit_per_min")
+  features        String[]
+  subscriptions   Subscription[]
+
+  @@map("plans")
+}
+
+model Tenant {
+  id           String        @id @default(uuid())
+  slug         String        @unique
+  name         String
+  status       TenantStatus  @default(ACTIVE)
+  createdAt    DateTime      @default(now()) @map("created_at")
+  subscription Subscription?
+  users        User[]
+  projects     Project[]
+  flags        FeatureFlag[]
+  auditLogs    AuditLog[]
+
+  @@map("tenants")
+}
+
+model Subscription {
+  tenantId  String    @id @map("tenant_id")
+  planCode  String    @map("plan_code")
+  expiresAt DateTime? @map("expires_at")
+  tenant    Tenant    @relation(fields: [tenantId], references: [id])
+  plan      Plan      @relation(fields: [planCode], references: [code])
+
+  @@map("subscriptions")
+}
+
+model User {
+  id           String    @id @default(uuid())
+  tenantId     String    @map("tenant_id")
+  email        String
+  passwordHash String    @map("password_hash")
+  role         Role      @default(MEMBER)
+  active       Boolean   @default(true)
+  createdAt    DateTime  @default(now()) @map("created_at")
+  tenant       Tenant    @relation(fields: [tenantId], references: [id])
+  projects     Project[]
+
+  @@unique([tenantId, email])
+  @@unique([tenantId, id])
+  @@map("users")
+}
+
+model Project {
+  id          String   @id @default(uuid())
+  tenantId    String   @map("tenant_id")
+  name        String
+  createdById String   @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  tenant      Tenant   @relation(fields: [tenantId], references: [id])
+  // 复合外键：数据库层面禁止引用其他租户的用户
+  createdBy   User     @relation(fields: [tenantId, createdById], references: [tenantId, id])
+
+  @@unique([tenantId, name])
+  @@index([tenantId, createdAt])
+  @@map("projects")
+}
+
+model FeatureFlag {
+  tenantId String  @map("tenant_id")
+  key      String
+  enabled  Boolean
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
+
+  @@id([tenantId, key])
+  @@map("feature_flags")
+}
+
+model AuditLog {
+  id        BigInt   @id @default(autoincrement())
+  tenantId  String   @map("tenant_id")
+  actorId   String?  @map("actor_id")
+  action    String
+  targetId  String?  @map("target_id")
+  meta      Json?
+  createdAt DateTime @default(now()) @map("created_at")
+  tenant    Tenant   @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, id])
+  @@map("audit_logs")
+}

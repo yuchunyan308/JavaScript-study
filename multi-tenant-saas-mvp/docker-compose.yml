@@ -1,0 +1,39 @@
+# 仅用于本地开发；生产环境请替换所有密码和密钥
+x-env: &env
+  ADMIN_DATABASE_URL: postgresql://postgres:postgres@postgres:5432/saas
+  DATABASE_URL: postgresql://saas_app:app_dev_password@postgres:5432/saas
+  REDIS_URL: redis://redis:6379
+  JWT_SECRET: dev-only-jwt-secret-change-me
+  PLATFORM_API_KEY: dev-platform-key
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: saas }
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres -d saas']
+      interval: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 3s
+      retries: 20
+  migrate:
+    build: .
+    command: sh -c "npm run db:migrate && npm run db:seed"
+    environment: *env
+    depends_on:
+      postgres: { condition: service_healthy }
+  app:
+    build: .
+    environment: *env
+    ports: ['127.0.0.1:3000:3000']
+    depends_on:
+      redis: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+
+volumes:
+  pgdata:
